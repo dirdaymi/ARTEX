@@ -79,6 +79,7 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  ProviderPreset,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -1335,6 +1336,10 @@ export const api = {
       proxy,
       profile_id,
     }),
+  // One-click provider catalog for the profile form's quick-add chips (static
+  // server-side data: format, canonical base URL, key shape, docs, suggestions).
+  llmProviderPresets: () =>
+    get<{ ok: boolean; presets: ProviderPreset[] }>("/llm/provider-presets").then((r) => arr(r.presets)),
 
   // ---- agents ----
   agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),

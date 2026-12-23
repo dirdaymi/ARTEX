@@ -33,6 +33,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/notify"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/llm"
@@ -2172,13 +2173,26 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	key, opts, affinityErr := resolveAffinityInput(affinityInput{body.SessionHeaderKey, body.SessionHeaderMode, body.SessionRecoveryMode, body.PromptCacheKeyMode}, stored)
+	affIn := affinityInput{body.SessionHeaderKey, body.SessionHeaderMode, body.SessionRecoveryMode, body.PromptCacheKeyMode}
+	// OpenRouter's sticky-session routing (the x-session-id header, resolved by
+	// llmpolicy for openrouter.ai) keeps upstream prompt caches warm across a
+	// task's turns — documented cache-read savings on every request after the
+	// first. A NEW OpenRouter-format profile that did not state an affinity mode
+	// gets auto; existing profiles and any explicit choice are left untouched.
+	if p.Format == "openrouter" && stored == nil && affIn.Header == nil && affIn.HeaderMode == nil {
+		auto := llmpolicy.Auto
+		affIn.HeaderMode = &auto
+	}
+	key, opts, affinityErr := resolveAffinityInput(affIn, stored)
 	if affinityErr != nil {
 		writeErr(w, 400, affinityErr.Error())
 		return
 	}
 	p.SessionHeaderKey, p.Options = key, opts
-	if p.PromptCacheKeyMode == "session" && p.Format != "openai" && p.Format != "openai-responses" && p.Format != "ollama" {
+	// prompt_cache_key travels in a Chat Completions / Responses request body.
+	// The native openrouter and nvidia-nim formats speak Chat Completions on the
+	// wire, so they accept it too (the field is ignored where unsupported).
+	if p.PromptCacheKeyMode == "session" && p.Format != "openai" && p.Format != "openai-responses" && p.Format != "ollama" && p.Format != "openrouter" && p.Format != "nvidia-nim" {
 		writeErr(w, 400, "prompt_cache_key requires Chat Completions or Responses")
 		return
 	}
@@ -2289,13 +2303,15 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if _, err := validate.NewProvider(); err != nil {
-			writeErr(w, 400, err.Error())
+			// Bedrock validation contacts the gateway: its error text can quote
+			// what the endpoint sent back. Redact before it reaches the browser.
+			writeErr(w, 400, agent.RedactSecrets(err.Error(), p.APIKey, validate.APIKey))
 			return
 		}
 	}
 	id, err := pg.SaveProfile(&p)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeErr(w, 500, agent.RedactSecrets(err.Error(), p.APIKey))
 		return
 	}
 	// Editing a profile rebuilds any task pinned to it on its next round. Reapply
@@ -2873,7 +2889,7 @@ func (p sameOriginModelRedirects) CheckRedirect(req *http.Request, via []*http.R
 // the OpenAI path, it falls back to the OpenAI endpoint at the stripped root.
 func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Provider  string `json:"provider"` // "openai" | "anthropic" | "ollama"
+		Provider  string `json:"provider"` // "openai" | "anthropic" | "ollama" | "openrouter" | "nvidia-nim"
 		BaseURL   string `json:"base_url"`
 		APIKey    string `json:"api_key"`
 		Proxy     string `json:"proxy"`
@@ -2911,8 +2927,9 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	provider := strings.TrimSpace(req.Provider)
-	// Ollama serves its model list keyless on the local server: no key gate.
-	if apiKey == "" && provider != "ollama" {
+	// Ollama serves its model list keyless on the local server, and OpenRouter's
+	// catalog is public: neither is key-gated.
+	if apiKey == "" && provider != "ollama" && provider != "openrouter" {
 		msg := "no API Key provided"
 		if withheld {
 			msg = "no API Key provided: the saved key is only sent over the endpoint and proxy it was saved for; enter the key to list models from a different base URL, provider, or proxy"
@@ -2971,6 +2988,27 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			hdr.Set("Authorization", "Bearer "+apiKey)
 		}
 		candidates = append(candidates, candidate{b + "/models", hdr})
+	case "openrouter":
+		// OpenRouter's catalog is public at {base}/models (OpenAI-style
+		// {"data":[{"id":…}]}); a Bearer key is accepted but not required, so the
+		// header is only sent when one is in hand.
+		if baseURL == "" {
+			baseURL = agent.DefaultOpenRouterBaseURL
+		}
+		b := strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(baseURL, "/chat/completions"), "/models"), "/")
+		hdr := http.Header{}
+		if apiKey != "" {
+			hdr.Set("Authorization", "Bearer "+apiKey)
+		}
+		candidates = append(candidates, candidate{b + "/models", hdr})
+	case "nvidia-nim":
+		// NVIDIA NIM serves the OpenAI-style catalog at {base}/models behind its
+		// Bearer key.
+		if baseURL == "" {
+			baseURL = agent.DefaultNVIDIaNimBaseURL
+		}
+		b := strings.TrimRight(strings.TrimSuffix(baseURL, "/chat/completions"), "/")
+		candidates = append(candidates, candidate{b + "/models", bearerHdr()})
 	default: // anthropic
 		if baseURL == "" {
 			baseURL = "https://api.anthropic.com"

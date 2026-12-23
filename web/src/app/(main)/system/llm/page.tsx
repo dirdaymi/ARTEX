@@ -9,6 +9,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
+  SparklesIcon,
   StarIcon,
   Trash2Icon,
   ZapIcon,
@@ -36,7 +37,7 @@ import {
   openAICompatiblePresetSelected,
 } from "@/lib/openai-compatible";
 import { setVisibleInterval } from "@/lib/polling";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "@/lib/types";
+import type { LLMPoolMember, LLMPoolStatus, LLMProfile, ProviderPreset } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { CachePolicyPreview } from "./_components/cache-policy-preview";
@@ -82,6 +83,8 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
     "Only selectable for the openai format. The Responses API's field name is fixed as max_output_tokens.",
   ),
   ollama: t("Only selectable for the openai format. Ollama's field name is fixed as max_tokens."),
+  openrouter: t("Only selectable for the openai format. This provider's wire uses the default max_tokens field."),
+  "nvidia-nim": t("Only selectable for the openai format. This provider's wire uses the default max_tokens field."),
 };
 const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 const EFFORT_LEVELS: { value: string; label: string }[] = [
@@ -341,14 +344,16 @@ function PoolSheet({
 // Model profile drawer (create / edit share the same form)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function profileFormOf(profile: LLMProfile | null): ProfileForm {
-  return {
+function profileFormOf(profile: LLMProfile | null, draft?: Partial<ProfileForm> | null): ProfileForm {
+  const base: ProfileForm = {
     name: profile?.name ?? "",
     format:
       profile?.format === "openai" ||
       profile?.format === "openai-responses" ||
       profile?.format === "ollama" ||
-      profile?.format === "bedrock-gateway"
+      profile?.format === "bedrock-gateway" ||
+      profile?.format === "openrouter" ||
+      profile?.format === "nvidia-nim"
         ? profile.format
         : "anthropic",
     // UI-only preset, never stored: re-derived from the saved base URL when a profile reopens.
@@ -380,15 +385,30 @@ function profileFormOf(profile: LLMProfile | null): ProfileForm {
     clearCustomHeaders: false,
     retry: profile?.retry ?? ZERO_OVERRIDE,
   };
+  // A provider-preset quick-add pre-fills the CREATE form only (never an edit):
+  // format, base URL, name and first suggested model come from the catalog; the
+  // UI-only compat preset can never coexist with a native/known format.
+  const merged = draft && !profile ? { ...base, ...draft, compatPreset: false } : base;
+  // A NEW OpenRouter profile starts with Automatic session routing: llmpolicy
+  // resolves OpenRouter's x-session-id sticky header, which keeps upstream
+  // prompt caches warm across the task's turns (cheaper cache reads). Existing
+  // profiles keep their stored mode, and any later explicit choice wins.
+  if (!profile && merged.format === "openrouter" && merged.sessionHeaderMode === "off") {
+    merged.sessionHeaderMode = "auto";
+  }
+  return merged;
 }
 
 function ProfileSheet({
   profile,
+  draft,
   open,
   onOpenChange,
   onSaved,
 }: {
   profile: LLMProfile | null; // null = create
+  /** Create-only pre-fill from a provider preset quick-add chip. */
+  draft?: Partial<ProfileForm> | null;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onSaved: (id: string) => void;
@@ -433,12 +453,13 @@ function ProfileSheet({
   const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>) =>
     dispatch({ type: "formFieldChanged", patch });
 
-  // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
+  // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating,
+  // pre-filled from the provider-preset draft when the quick-add chips were used). Closing and reopening
   // the drawer is a clean start, leaving no leftovers from the previous profile.
   React.useEffect(() => {
     if (!open) return;
-    dispatch({ type: "opened", form: profileFormOf(profile), keyHint: profile?.api_key_hint ?? "" });
-  }, [open, profile]);
+    dispatch({ type: "opened", form: profileFormOf(profile, draft), keyHint: profile?.api_key_hint ?? "" });
+  }, [open, profile, draft]);
 
   const profileId = profile ? Number(profile.id) : undefined;
 
@@ -594,6 +615,18 @@ function ProfileSheet({
     keyLabel = "Bearer token";
     basePlaceholder = "https://gateway.example.com/bedrock";
     if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
+  } else if (format === "openrouter") {
+    // Native format: the server defaults the base URL to OpenRouter's public
+    // endpoint when the field is left empty; keys start with sk-or-v1-.
+    keyPlaceholder = "sk-or-v1-…";
+    basePlaceholder = "https://openrouter.ai/api/v1";
+    if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
+  } else if (format === "nvidia-nim") {
+    // Native format: the server defaults the base URL to NVIDIA's public NIM
+    // endpoint; keys start with nvapi-.
+    keyPlaceholder = "nvapi-…";
+    basePlaceholder = "https://integrate.api.nvidia.com/v1";
+    if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
   } else if (keyHint) {
     keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
   }
@@ -644,7 +677,15 @@ function ProfileSheet({
                   // The preset is not a wire format: it selects openai and is
                   // remembered only for the placeholder and the hint below.
                   const preset = v === OPENAI_COMPATIBLE_PRESET;
-                  setField({ compatPreset: preset, format: preset ? "openai" : (v as ProfileFormat) });
+                  const nextFormat: ProfileFormat = preset ? "openai" : (v as ProfileFormat);
+                  const patch: Partial<ProfileForm> = { compatPreset: preset, format: nextFormat };
+                  // Switching a NEW profile to OpenRouter also switches session
+                  // routing to Automatic (sticky x-session-id → warm upstream
+                  // prompt caches); an explicit later choice is never overwritten.
+                  if (nextFormat === "openrouter" && isNew && form.sessionHeaderMode === "off") {
+                    patch.sessionHeaderMode = "auto";
+                  }
+                  setField(patch);
                 }}
               >
                 <SelectTrigger>
@@ -655,6 +696,8 @@ function ProfileSheet({
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
                   <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
+                  <SelectItem value="openrouter">OpenRouter</SelectItem>
+                  <SelectItem value="nvidia-nim">NVIDIA NIM</SelectItem>
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
                 </SelectContent>
@@ -668,7 +711,15 @@ function ProfileSheet({
               <Input
                 id="p-model"
                 className="font-mono"
-                placeholder={format === "ollama" ? "llama3.2" : "claude-opus-4-8"}
+                placeholder={
+                  format === "ollama"
+                    ? "llama3.2"
+                    : format === "openrouter"
+                      ? "openrouter/auto"
+                      : format === "nvidia-nim"
+                        ? "meta/llama-3.1-8b-instruct"
+                        : "claude-opus-4-8"
+                }
                 value={model}
                 onChange={(e) => setField({ model: e.target.value })}
               />
@@ -741,6 +792,20 @@ function ProfileSheet({
                 End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
                 <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
                 trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
+              </p>
+            )}
+            {format === "openrouter" && (
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Native OpenRouter format: left empty, the base URL is OpenRouter's public endpoint, and requests carry the attribution headers OpenRouter suggests. A new profile also enables sticky-session prompt caching automatically — upstream caches stay warm across the task's turns and cache reads bill at the discount rate.",
+                )}
+              </p>
+            )}
+            {format === "nvidia-nim" && (
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Native NVIDIA NIM format: left empty, the base URL is NVIDIA's public NIM endpoint (keys from build.nvidia.com start with nvapi-).",
+                )}
               </p>
             )}
           </div>
@@ -1134,11 +1199,25 @@ function ProfileSheet({
 export default function LLMPage() {
   const [tab, setTab] = useQueryState("tab", "profiles", ["profiles", "retry"]);
   const [state, dispatch] = React.useReducer(llmPageReducer, initialLLMPageState);
-  const { profiles, pool } = state.data;
+  const { profiles, pool, presets } = state.data;
   const { poolOpen } = state;
   // The drawer's open flag and its content are stored separately (see LLMProfileEditor). editing = null means create.
-  const { open: editOpen, profile: editing } = state.editor;
+  const { open: editOpen, profile: editing, draft: editorDraft } = state.editor;
   const openEditor = React.useCallback((p: LLMProfile | null) => dispatch({ type: "editorOpened", profile: p }), []);
+  // A provider-preset chip pre-fills the create form; the draft is UI-only state
+  // (format / base URL / name / first suggested model), never a stored profile.
+  const openEditorPreset = React.useCallback((preset: ProviderPreset) => {
+    dispatch({
+      type: "editorOpened",
+      profile: null,
+      draft: {
+        name: preset.name,
+        format: preset.format,
+        baseUrl: preset.base_url,
+        model: preset.models?.[0] ?? "",
+      },
+    });
+  }, []);
   const setEditOpen = React.useCallback((open: boolean) => dispatch({ type: "editorOpenChanged", open }), []);
   const setPoolOpen = React.useCallback((open: boolean) => dispatch({ type: "poolOpenChanged", open }), []);
 
@@ -1147,6 +1226,15 @@ export default function LLMPage() {
       dispatch({ type: "poolLoaded", pool: await api.llmPool() });
     } catch {
       /* ignore */
+    }
+  }, []);
+
+  // The preset catalog is static server-side data: load it once, never poll it.
+  const loadPresets = React.useCallback(async () => {
+    try {
+      dispatch({ type: "presetsLoaded", presets: await api.llmProviderPresets() });
+    } catch {
+      /* the quick-add chips are a convenience: an unreachable catalog hides them */
     }
   }, []);
 
@@ -1161,7 +1249,8 @@ export default function LLMPage() {
 
   React.useEffect(() => {
     void load();
-  }, [load]);
+    void loadPresets();
+  }, [load, loadPresets]);
 
   // The health badge on each card reads pool state by profile id.
   const health = React.useMemo(() => {
@@ -1229,6 +1318,42 @@ export default function LLMPage() {
         </TabsList>
 
         <TabsContent value="profiles" className="mt-4">
+          {presets.length > 0 && (
+            <div className="mb-4 grid gap-2 rounded-lg border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <SparklesIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="font-medium text-sm">{t("Quick add · provider presets")}</span>
+                <span className="text-muted-foreground text-xs">
+                  {t(
+                    "Pre-fills a new profile — format, base URL and a suggested model. Paste your API key, then test and save.",
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {presets.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    size="sm"
+                    variant="outline"
+                    title={
+                      preset.note ? `${preset.note}${preset.docs_url ? ` · ${preset.docs_url}` : ""}` : preset.docs_url
+                    }
+                    onClick={() => openEditorPreset(preset)}
+                  >
+                    <PlusIcon className="size-3.5" /> {preset.name}
+                    {preset.native && (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-500/50 text-[10px] text-emerald-600 uppercase dark:text-emerald-400"
+                      >
+                        {t("native")}
+                      </Badge>
+                    )}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {profiles.map((p) => {
               const h = healthOf(p, health.get(p.id));
@@ -1335,7 +1460,13 @@ export default function LLMPage() {
         </TabsContent>
       </Tabs>
 
-      <ProfileSheet profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
+      <ProfileSheet
+        profile={editing}
+        draft={editorDraft}
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        onSaved={() => void load()}
+      />
       <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
     </div>
   );

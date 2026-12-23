@@ -81,7 +81,8 @@ type endpoint struct {
 // See docs/maas-cache-affinity.md for evidence and intentionally deferred cases.
 var endpoints = []endpoint{
 	{"tokenhub", "tokenhub.tencentmaas.com", "/v1", "openai", "X-Session-ID", true, true},
-	{"openrouter", "openrouter.ai", "/api", "openai|openai-responses|anthropic", "x-session-id", false, false},
+	{"openrouter", "openrouter.ai", "/api", "openai|openai-responses|anthropic|openrouter", "x-session-id", false, false},
+	{"nvidia-nim", "integrate.api.nvidia.com", "/v1", "openai|nvidia-nim", "", false, false},
 	{"fireworks", "api.fireworks.ai", "/inference/v1", "openai", "x-session-affinity", false, false},
 	{"huawei-maas", "api.modelarts-maas.com", "", "openai|anthropic", "X-Session-ID", false, false},
 	{"huawei-maas", "api-ap-southeast-1.modelarts-maas.com", "", "openai|anthropic", "X-Session-ID", false, false},

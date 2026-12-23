@@ -262,6 +262,21 @@ func (c Config) CachePolicy() (llmpolicy.Policy, error) {
 			base = DefaultOllamaBaseURL
 		}
 	}
+	// Native providers that speak OpenAI's Chat Completions on the wire resolve
+	// their policy against that wire format and their own default endpoint,
+	// exactly like NewProvider does before building the client.
+	if format == FormatOpenRouter {
+		format = llm.FormatOpenAI
+		if strings.TrimSpace(base) == "" {
+			base = DefaultOpenRouterBaseURL
+		}
+	}
+	if format == FormatNVIDIaNim {
+		format = llm.FormatOpenAI
+		if strings.TrimSpace(base) == "" {
+			base = DefaultNVIDIaNimBaseURL
+		}
+	}
 	if format == FormatBedrockGateway {
 		format = llm.FormatAnthropic
 	}

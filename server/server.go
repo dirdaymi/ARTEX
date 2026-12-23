@@ -491,8 +491,9 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 
 // prepareLegacyLLMProfile merges settings omitted by the legacy API without persisting them.
 func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, error) {
-	// cfg.Provider() already returns one of the three valid format strings
-	// (anthropic / openai / openai-responses), matching the DB CHECK constraint.
+	// cfg.Provider() already returns one of the valid format strings
+	// (anthropic / openai / openai-responses / ollama / openrouter / nvidia-nim /
+	// bedrock-gateway), matching the DB CHECK constraint.
 	format := cfg.Provider()
 	var id int64
 	// This legacy endpoint's request body carries no failover/streaming/output-cap params, so the values already stored in the DB are passed back untouched —
@@ -1093,6 +1094,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/llm/pool", perm.Authenticated, s.pgLLMPoolStatus)
 	s.handle(mux, "POST /api/llm/pool/reset", perm.Authenticated, s.pgLLMPoolReset)
 	s.handle(mux, "POST /api/llm/models", perm.Authenticated, s.pgListModels)
+	// One-click provider catalog for the System → LLM page (static data).
+	s.handle(mux, "GET /api/llm/provider-presets", perm.Authenticated, s.pgLLMProviderPresets)
 
 	// interception rule management
 	s.handle(mux, "GET /api/intercept/rules", perm.Authenticated, s.interceptListRules)
@@ -1648,7 +1651,9 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Options, cfg.SessionHeaderKey = profile.Options, profile.SessionHeaderKey
 	if _, err := cfg.NewProvider(); err != nil {
-		writeErr(w, 400, "provider init failed: "+err.Error())
+		// The init error can carry gateway-returned text (Bedrock validation
+		// contacts the endpoint); never let a credential ride it back out.
+		writeErr(w, 400, "provider init failed: "+agent.RedactSecrets(err.Error(), req.APIKey, cfg.APIKey))
 		return
 	}
 	id, err := s.m.pg.SaveProfile(profile)
@@ -1668,7 +1673,7 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.applyLLM(cfg); err != nil {
-		writeErr(w, 400, "provider init failed: "+err.Error())
+		writeErr(w, 400, "provider init failed: "+agent.RedactSecrets(err.Error(), req.APIKey, cfg.APIKey))
 		return
 	}
 	log.Printf("[engine] LLM configured via UI: %s / %s", cfg.Provider(), cfg.Model)
@@ -1870,7 +1875,11 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	// is a runtime concern.
 	lat, reply, err := agent.TestConnection(r.Context(), cfg)
 	if err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		// The error text can quote what the far end sent back (a hostile or
+		// broken gateway echoing the request it received). Redact the key this
+		// test used — form input or the resolved stored/global one — plus any
+		// credential-shaped token, before the text reaches the browser.
+		writeJSON(w, 200, map[string]any{"ok": false, "error": agent.RedactSecrets(err.Error(), req.APIKey, cfg.APIKey)})
 		return
 	}
 	// Return the model's actual reply so a "passed" test has evidence: you can see it really spoke, not just an HTTP 200.
