@@ -1192,7 +1192,9 @@ export type LLMPolicyInput = Pick<
 export interface LLMProfile {
   id: string;
   name: string;
-  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway";
+  // openrouter / nvidia-nim are native provider formats: OpenAI Chat Completions
+  // on the wire, with ARTEX-side defaults (base URL, attribution, caching).
+  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway" | "openrouter" | "nvidia-nim";
   base_url?: string;
   proxy?: string;
   model: string;
@@ -1233,6 +1235,24 @@ export interface LLMProfile {
 
   // This profile's retry overrides (connect / empty response / same-provider safety window). Empty / all zeros = follow the global policy.
   retry?: LLMRetryOverride;
+}
+
+// One entry of the provider preset catalog (GET /llm/provider-presets): the
+// one-click quick-add data for the System → LLM page. Model suggestions are
+// optional — the live catalog refresh (POST /llm/models) is the source of truth.
+export interface ProviderPreset {
+  id: string;
+  name: string;
+  format: LLMProfile["format"];
+  base_url: string;
+  key_env?: string;
+  key_hint?: string;
+  docs_url?: string;
+  models?: string[];
+  note?: string;
+  native?: boolean;
+  keyless?: boolean;
+  key_label?: string;
 }
 
 // ---- LLM retry policy ----

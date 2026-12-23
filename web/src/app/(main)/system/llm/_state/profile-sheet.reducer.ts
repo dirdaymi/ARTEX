@@ -19,8 +19,18 @@ export function profileAffinityModes(
 }
 
 // LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
-// keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1).
-export type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway";
+// keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1);
+// "openrouter" and "nvidia-nim" are native provider formats (OpenAI Chat Completions
+// on the wire, ARTEX-side defaults: base URL, attribution headers, sticky-session
+// prompt caching for OpenRouter).
+export type ProfileFormat =
+  | "anthropic"
+  | "openai"
+  | "openai-responses"
+  | "ollama"
+  | "bedrock-gateway"
+  | "openrouter"
+  | "nvidia-nim";
 
 export type ProfileForm = {
   name: string;

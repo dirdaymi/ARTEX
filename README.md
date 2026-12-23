@@ -343,6 +343,10 @@ worker remains confined to the intent it claimed.
 
 - **LLM profiles with failover**: Anthropic, OpenAI, OpenAI-compatible relays and keyless Ollama;
   multiple profiles per task with automatic failover.
+- **Native providers**: first-class **OpenRouter** and **NVIDIA NIM** formats (one-click presets in
+  System → LLM, live model catalog, OpenRouter sticky-session prompt caching enabled automatically
+  for new profiles). Every provider error text is redacted before it reaches the browser or the logs,
+  so a misbehaving gateway that echoes the request it received cannot leak your key back.
 - **Token accounting**: per-task and per-session usage, cache reads/writes, and an LLM record view
   for every call.
 - **MCP servers, skills, memory and a workspace**: extend the agent with remote tools and reusable

@@ -14,6 +14,7 @@ const PLATFORMS: Record<string, string> = {
   opencode: "OpenCode",
   ark: "Volcengine Ark",
   openai: "OpenAI",
+  "nvidia-nim": "NVIDIA NIM",
 };
 
 export function CachePolicyPreview({ input, enabled }: { input: LLMPolicyInput; enabled: boolean }) {

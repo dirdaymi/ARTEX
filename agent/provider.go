@@ -168,6 +168,49 @@ const DefaultOllamaBaseURL = "http://127.0.0.1:11434/v1"
 // to the local server) and keeps the header stable.
 const ollamaPlaceholderKey = "ollama"
 
+// FormatOpenRouter marks an OpenRouter profile. OpenRouter serves an
+// OpenAI-compatible Chat Completions endpoint at /api/v1, so on the wire it
+// speaks llm.FormatOpenAI; the distinct sentinel lets ARTEX apply OpenRouter's
+// native defaults (base URL, attribution headers) and lets the UI offer it as
+// a first-class provider instead of a hand-typed relay.
+const FormatOpenRouter llm.Format = "openrouter"
+
+// FormatNVIDIaNim marks an NVIDIA NIM profile (build.nvidia.com /
+// integrate.api.nvidia.com). NIM serves an OpenAI-compatible Chat Completions
+// endpoint at /v1, so on the wire it speaks llm.FormatOpenAI; the sentinel
+// carries the native defaults (base URL, quick-start model).
+const FormatNVIDIaNim llm.Format = "nvidia-nim"
+
+// Default base URLs of the native providers. The OpenAI-format provider
+// appends "/chat/completions" to these.
+const (
+	DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
+	DefaultNVIDIaNimBaseURL  = "https://integrate.api.nvidia.com/v1"
+)
+
+// Default models of the native providers when none is set. OpenRouter's
+// "openrouter/auto" router model is always valid and picks a model per prompt;
+// NIM's small Llama is its canonical quick-start model. Both are replaceable
+// through the model catalog (GET /v1/models) in System → LLM.
+const (
+	defaultOpenRouterModel = "openrouter/auto"
+	defaultNVIDIaNimModel  = "meta/llama-3.1-8b-instruct"
+)
+
+// openRouterReferer is the HTTP-Referer attribution header OpenRouter suggests
+// for applications calling its API (it feeds the app rankings on openrouter.ai).
+const openRouterReferer = "https://github.com/dirdaymi/ARTEX"
+
+// firstEnvKey returns the first non-blank environment value among names.
+func firstEnvKey(names ...string) string {
+	for _, n := range names {
+		if v := strings.TrimSpace(os.Getenv(n)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // normalizeOllamaBaseURL maps whatever the operator typed onto the /v1 root the
 // OpenAI-compatible provider expects: it strips a pasted "/chat/completions"
 // suffix, an empty value becomes the local default, and a missing "/v1" is
@@ -239,11 +282,15 @@ const defaultOpenAIResponsesModel = "gpt-6.2-sol"
 
 // FromEnv resolves the LLM provider config:
 //
-//	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama (default: inferred from keys)
+//	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama|openrouter|nvidia-nim|bedrock-gateway (default: inferred from keys)
 //	ARTEX_LLM_MODEL    = model id        (default: per provider)
-//	ARTEX_LLM_BASE_URL = endpoint        (optional; ollama defaults to localhost:11434/v1)
+//	ARTEX_LLM_BASE_URL = endpoint        (optional; ollama defaults to localhost:11434/v1,
+//	                                     openrouter and nvidia-nim to their public APIs —
+//	                                     see DefaultOpenRouterBaseURL / DefaultNVIDIaNimBaseURL)
 //	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
-//	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials (unused for ollama)
+//	ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY / NVIDIA_API_KEY (or NIM_API_KEY)
+//	                 = credentials (unused for ollama; ARTEX_LLM_API_KEY is the
+//	                   per-provider fallback for openrouter / nvidia-nim / bedrock-gateway)
 func FromEnv() (Config, bool) {
 	// Case- and space-insensitive: "Ollama" used to miss every case below and
 	// fall through to anthropic, sending ANTHROPIC_API_KEY to the Ollama base URL.
@@ -292,6 +339,24 @@ func FromEnv() (Config, bool) {
 		c.BaseURL = normalizeOllamaBaseURL(c.BaseURL)
 		if c.Model == "" {
 			c.Model = "llama3.2"
+		}
+	case "openrouter":
+		c.Format = FormatOpenRouter
+		c.APIKey = firstEnvKey("OPENROUTER_API_KEY", "ARTEX_LLM_API_KEY")
+		if c.BaseURL == "" {
+			c.BaseURL = DefaultOpenRouterBaseURL
+		}
+		if c.Model == "" {
+			c.Model = defaultOpenRouterModel
+		}
+	case "nvidia-nim":
+		c.Format = FormatNVIDIaNim
+		c.APIKey = firstEnvKey("NVIDIA_API_KEY", "NIM_API_KEY", "ARTEX_LLM_API_KEY")
+		if c.BaseURL == "" {
+			c.BaseURL = DefaultNVIDIaNimBaseURL
+		}
+		if c.Model == "" {
+			c.Model = defaultNVIDIaNimModel
 		}
 	case "bedrock-gateway":
 		c.Format = FormatBedrockGateway
@@ -351,6 +416,30 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		if c.Model == "" {
 			c.Model = "llama3.2"
 		}
+	case "openrouter":
+		c.Format = FormatOpenRouter
+		// OpenRouter's OpenAI-compatible endpoint lives at /api/v1 and the
+		// provider appends "/chat/completions". Tolerate a pasted full endpoint
+		// URL; never leave it empty so the SDK cannot fall back to OpenAI's
+		// public endpoint with this profile's key.
+		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/chat/completions"), "/")
+		if c.BaseURL == "" {
+			c.BaseURL = DefaultOpenRouterBaseURL
+		}
+		if c.Model == "" {
+			c.Model = defaultOpenRouterModel
+		}
+	case "nvidia-nim":
+		c.Format = FormatNVIDIaNim
+		// NVIDIA NIM's OpenAI-compatible endpoint lives at /v1 and the provider
+		// appends "/chat/completions". Same empty-BaseURL rule as OpenRouter.
+		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/chat/completions"), "/")
+		if c.BaseURL == "" {
+			c.BaseURL = DefaultNVIDIaNimBaseURL
+		}
+		if c.Model == "" {
+			c.Model = defaultNVIDIaNimModel
+		}
 	case "bedrock-gateway":
 		c.Format = FormatBedrockGateway
 		// No public-provider defaults: an absent URL, model or token fails closed.
@@ -377,7 +466,7 @@ func isFalsy(s string) bool {
 }
 
 // Provider returns the short provider name
-// ("anthropic"/"openai"/"openai-responses"/"ollama").
+// ("anthropic"/"openai"/"openai-responses"/"ollama"/"openrouter"/"nvidia-nim").
 func (c Config) Provider() string {
 	switch c.Format {
 	case llm.FormatOpenAI:
@@ -386,6 +475,10 @@ func (c Config) Provider() string {
 		return "openai-responses"
 	case FormatOllama:
 		return "ollama"
+	case FormatOpenRouter:
+		return "openrouter"
+	case FormatNVIDIaNim:
+		return "nvidia-nim"
 	case FormatBedrockGateway:
 		return "bedrock-gateway"
 	}
@@ -418,7 +511,18 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if c.Options != (llmpolicy.Options{}) {
 		sessionHeader = "" // Affinity owns the header only after explicit opt-in.
 	}
-	client, err := quotaAwareHTTPClient(c.Proxy, sessionHeader, c.UserAgent)
+	// OpenRouter asks applications to identify themselves with HTTP-Referer and
+	// X-Title (it feeds the public app rankings and its support channel). Both
+	// are static, non-secret attribution values — sent only for the native
+	// openrouter format, never for a hand-typed relay that happens to share the
+	// wire format.
+	var extraHeaders http.Header
+	if c.Format == FormatOpenRouter {
+		extraHeaders = http.Header{}
+		extraHeaders.Set("HTTP-Referer", openRouterReferer)
+		extraHeaders.Set("X-Title", "ARTEX")
+	}
+	client, err := quotaAwareHTTPClientHeaders(c.Proxy, sessionHeader, c.UserAgent, extraHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -439,6 +543,20 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	wireFormat := c.Format
 	baseURL := c.BaseURL
 	apiKey := c.APIKey
+	// OpenRouter and NVIDIA NIM speak OpenAI's Chat Completions on the wire.
+	// Bundle their native defaults here (like Ollama's) so an empty BaseURL can
+	// never fall through to the SDK's OpenAI-public-endpoint default with this
+	// profile's key.
+	if wireFormat == FormatOpenRouter || wireFormat == FormatNVIDIaNim {
+		wireFormat = llm.FormatOpenAI
+		if strings.TrimSpace(baseURL) == "" {
+			if c.Format == FormatOpenRouter {
+				baseURL = DefaultOpenRouterBaseURL
+			} else {
+				baseURL = DefaultNVIDIaNimBaseURL
+			}
+		}
+	}
 	// Ollama speaks OpenAI's Chat Completions on the wire. Bundle the keyless
 	// defaults here so an Ollama config can never leak toward the SDK's env-
 	// driven fallbacks: BaseURL to OpenAI's public endpoint, APIKey to
@@ -556,6 +674,10 @@ type quotaAwareTransport struct {
 	// userAgent, when non-empty, is set as the User-Agent header on every request.
 	// Empty leaves the default UA untouched. See Config.UserAgent.
 	userAgent string
+	// extraHeaders are static, non-secret headers set on every request (today:
+	// OpenRouter's HTTP-Referer / X-Title attribution). Nil for every other
+	// format, so the wire stays byte-identical to the historical behavior.
+	extraHeaders http.Header
 }
 
 func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -572,6 +694,12 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// underlying transport's default UA exactly as before.
 	if t.userAgent != "" {
 		req.Header.Set("User-Agent", t.userAgent)
+	}
+	// Static provider attribution headers (OpenRouter). Set only when configured.
+	for name, vals := range t.extraHeaders {
+		for _, v := range vals {
+			req.Header.Set(name, v)
+		}
 	}
 	// When LLM recording is on, the Recorder puts a Capture on the context so the
 	// raw wire bodies can be persisted. This is the only layer that still sees
@@ -626,6 +754,10 @@ func requestBodySnapshot(req *http.Request) string {
 }
 
 func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Client, error) {
+	return quotaAwareHTTPClientHeaders(proxy, sessionHeaderKey, userAgent, nil)
+}
+
+func quotaAwareHTTPClientHeaders(proxy, sessionHeaderKey, userAgent string, extraHeaders http.Header) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	proxy = strings.TrimSpace(proxy)
 	if proxy == "" {
@@ -650,7 +782,7 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
-	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent)}}, nil
+	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent), extraHeaders: extraHeaders}}, nil
 }
 
 // MaxUserAgentLen bounds a custom User-Agent value. Generous for real UA strings
@@ -700,9 +832,12 @@ func logTestConnection(c Config, capt *llmrec.Capture) {
 		return
 	}
 	for i, a := range attempts {
+		// The body comes from the far end: a misbehaving gateway that echoes the
+		// request it received (headers included) must not turn this log line into
+		// a key leak. Redact the profile's key and any credential-shaped token.
 		slog.Info("[llm-test] connection attempt",
 			"provider", c.Provider(), "model", c.Model, "base_url", c.BaseURL,
-			"attempt", i+1, "attempts", len(attempts), "status", a.Status, "response_body", clipBody(a.Body))
+			"attempt", i+1, "attempts", len(attempts), "status", a.Status, "response_body", clipBody(RedactSecrets(a.Body, c.APIKey)))
 	}
 }
 

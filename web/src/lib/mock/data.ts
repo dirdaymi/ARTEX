@@ -28,6 +28,7 @@ import type {
   MissingSkill,
   PromptVar,
   PromptVersion,
+  ProviderPreset,
   SessionTokenUsage,
   Settings,
   SkillCall,
@@ -3197,6 +3198,66 @@ export const llmProfiles: LLMProfile[] = [
     // openai format + reasoning models: the limit goes through max_completion_tokens.
     max_tokens: 8192,
     max_tokens_field: "max_completion_tokens",
+  },
+];
+
+// Mirror of the server's GET /llm/provider-presets catalog (a subset), so the
+// quick-add chips work in mock mode.
+export const providerPresets: ProviderPreset[] = [
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    format: "openrouter",
+    base_url: "https://openrouter.ai/api/v1",
+    key_env: "OPENROUTER_API_KEY",
+    key_hint: "sk-or-v1-…",
+    docs_url: "https://openrouter.ai/docs/quickstart",
+    models: ["openrouter/auto", "anthropic/claude-sonnet-5.5", "deepseek/deepseek-v3.2", "qwen/qwen3-max"],
+    note: "One key for hundreds of models. Sticky-session prompt caching is enabled automatically for new profiles.",
+    native: true,
+  },
+  {
+    id: "nvidia-nim",
+    name: "NVIDIA NIM",
+    format: "nvidia-nim",
+    base_url: "https://integrate.api.nvidia.com/v1",
+    key_env: "NVIDIA_API_KEY",
+    key_hint: "nvapi-…",
+    docs_url: "https://build.nvidia.com",
+    models: ["meta/llama-3.1-8b-instruct", "meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1"],
+    note: "NVIDIA's hosted inference API (build.nvidia.com). Keys start with nvapi-.",
+    native: true,
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    format: "anthropic",
+    base_url: "https://api.anthropic.com",
+    key_env: "ANTHROPIC_API_KEY",
+    key_hint: "sk-ant-…",
+    docs_url: "https://docs.anthropic.com/en/home",
+    models: ["claude-opus-4-8"],
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    format: "openai",
+    base_url: "https://api.openai.com/v1",
+    key_env: "OPENAI_API_KEY",
+    key_hint: "sk-…",
+    docs_url: "https://platform.openai.com/docs/quickstart",
+    models: ["gpt-4o"],
+  },
+  {
+    id: "ollama",
+    name: "Ollama (local)",
+    format: "ollama",
+    base_url: "http://127.0.0.1:11434/v1",
+    keyless: true,
+    key_label: "API key (optional — Ollama runs keyless)",
+    docs_url: "https://github.com/ollama/ollama/blob/main/docs/api.md",
+    models: ["llama3.2"],
+    note: "A local or LAN Ollama address must be listed in ARTEX_LLM_PRIVATE_ENDPOINTS for the model list and connection test to reach it.",
   },
 ];
 
