@@ -21,7 +21,7 @@ func fakeChatServer(t *testing.T, path *string, headers *http.Header) *httptest.
 	t.Helper()
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		*path = r.URL.Path
-		*h = r.Header.Clone()
+		*headers = r.Header.Clone()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"1","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
 	}))
@@ -112,7 +112,7 @@ func TestNewProviderNativeWire(t *testing.T) {
 		t.Helper()
 		var path string
 		var hdr http.Header
-		fake := fakeChatServer(t, &path, &hdr)
+		fake := fakeChatServer(t, &path, &hdr) // closed by the helper's t.Cleanup
 		cfg := ConfigFrom(provider, "test-model", fake.URL+"/v1", "test-key", "")
 		cfg.Stream = false
 		prov, err := cfg.NewProvider()

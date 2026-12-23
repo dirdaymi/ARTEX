@@ -112,9 +112,9 @@ var providerPresets = []ProviderPreset{
 		BaseURL: "http://127.0.0.1:11434/v1",
 		KeyEnv:  "", KeyHint: "", Keyless: true,
 		KeyLabel: "API key (optional — Ollama runs keyless)",
-		DocsURL: "https://github.com/ollama/ollama/blob/main/docs/api.md",
-		Models:  []string{"llama3.2"},
-		Note:    "A local or LAN Ollama address must be listed in ARTEX_LLM_PRIVATE_ENDPOINTS for the model list and connection test to reach it.",
+		DocsURL:  "https://github.com/ollama/ollama/blob/main/docs/api.md",
+		Models:   []string{"llama3.2"},
+		Note:     "A local or LAN Ollama address must be listed in ARTEX_LLM_PRIVATE_ENDPOINTS for the model list and connection test to reach it.",
 	},
 }
 
