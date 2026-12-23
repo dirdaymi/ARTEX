@@ -1,0 +1,27 @@
+name: ci-probe
+
+# Temporary: this fork never registered its workflows (the Actions API lists
+# zero workflows for the repository, so ci.yml cannot run on PRs). This probe
+# verifies that workflow execution works from a non-default branch AND runs
+# the Go-side checks (gofmt, build, vet) that the registered ci.yml would
+# otherwise perform. Delete this file once default-branch workflow
+# registration is fixed (e.g. by a push to main re-registering .github/workflows).
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+jobs:
+  go-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          files=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$files" ]; then echo "gofmt required:"; echo "$files"; exit 1; fi
+      - run: go build ./...
+      - run: go vet ./...
